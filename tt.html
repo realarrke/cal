@@ -22,7 +22,6 @@ button,input,select,textarea{font:inherit;color:inherit;border:0;background:none
 .axis,.col{position:relative}
 .axis span{position:absolute;right:3px;font-size:11px;color:#777;line-height:11px;margin-top:1px}
 .col{border-left:1px solid #e3e6ee;border-bottom:1px solid #e3e6ee}
-.col.today{background:#eef1f8}
 .line{position:absolute;left:0;right:0;border-top:1px solid #e3e6ee;pointer-events:none}
 .blk{position:absolute;border-radius:7px;overflow:hidden;display:flex;flex-direction:column;justify-content:center;align-items:center;line-height:15px;white-space:nowrap;background:#b5d4f4;color:#042c53}
 .blk.car{background:#72243e;color:#fbeaf0}
@@ -82,7 +81,7 @@ function draw(){
   const last=el('span','','12');last.style.top=hours*H-13+'px';axis.append(last);
   g.append(axis);
   for(let day=0;day<7;day++){
-    const col=el('div','col'+(day===today?' today':''));col.dataset.day=day;
+    const col=el('div','col');col.dataset.day=day;
     for(let h=0;h<hours;h++){const l=el('div','line');l.style.top=h*H+'px';col.append(l)}
     lanes(items.filter(x=>x.d===day)).forEach(({it,i,g:ends})=>{
       const b=el('div','blk'+(it.car?' car':'')),px=(it.e-it.s)/60*H-2,n=ends.length;
