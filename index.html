@@ -78,13 +78,14 @@ function setup(msg){
 }
 function lunar(s){let lo=0,hi=LUNAR.length-1;if(s<LUNAR[0][0]||s>'2044-12-31')return '';while(lo<hi){const m=(lo+hi+1)>>1;LUNAR[m][0]<=s?lo=m:hi=m-1}
   return LUNAR[lo][1]+'.'+(Math.round((parse(s)-parse(LUNAR[lo][0]))/864e5)+1)}
-function gridDates(){const first=new Date(Y,M,1),off=first.getDay(),weeks=Math.ceil((off+new Date(Y,M+1,0).getDate())/7);
-  return Array.from({length:weeks*7},(_,i)=>new Date(Y,M,1-off+i))}
+function gridDates(y=Y,m=M){const first=new Date(y,m,1),off=first.getDay(),weeks=Math.ceil((off+new Date(y,m+1,0).getDate())/7);
+  return Array.from({length:weeks*7},(_,i)=>new Date(y,m,1-off+i))}
 function on(s){return events.filter(e=>e.date<=s&&s<=(e.end||e.date)).sort((a,b)=>(a.time?0:1)-(b.time?0:1)||(a.time||'').localeCompare(b.time||'')||a.title.localeCompare(b.title))}
 function label(e){if(!e.time)return e.title;const h=+e.time.slice(0,2);return (h%12||12)+':'+e.time.slice(3)+' '+e.title}
 function color(e){return GID[e.color]||'#ffffff'}
 
 function draw(){
+  events=view(base);
   $('title').textContent=Y+'년 '+(M+1)+'월';
   const g=$('grid');g.textContent='';
   const dates=gridDates(),weeks=dates.length/7,minH=Math.max(80,Math.floor((innerHeight-$('top').offsetHeight)/weeks));
@@ -105,20 +106,54 @@ function draw(){
   });
 }
 
-function cacheKey(){return 'cal-'+Y+'-'+M}
+// base: 서버(또는 저장해 둔 사본)의 일정, pending: 아직 서버 사본에 안 담겼을 수 있는 내 변경
+let base=[],pending=[],clock=0,chain=Promise.resolve(),prefetching=false;
+const idmap={},fresh={};
+const rid=id=>idmap[id]||id;
+const keyOf=(y,m)=>{const d=new Date(y,m,1);return 'cal-'+d.getFullYear()+'-'+d.getMonth()};
+function readCache(k){try{return JSON.parse(localStorage.getItem(k))}catch(x){return null}}
+function writeCache(k,v){try{localStorage.setItem(k,JSON.stringify(v))}catch(x){}}
+function apply(list,op){
+  if(op.oldId)list=list.filter(e=>!(rid(e.id)===rid(op.oldId)&&e.date===op.oldDate));
+  if(op.ev){list=list.filter(e=>!(rid(e.id)===rid(op.ev.id)&&e.date===op.ev.date));list=list.concat(op.ev)}
+  return list}
+function view(list){return pending.reduce(apply,list)}
+function within(e,ds){return e.date<=iso(ds[ds.length-1])&&(e.end||e.date)>=iso(ds[0])}
+// from~to 달(현재 달 기준)을 한 번에 받아 달별로 저장
+async function fetchMonths(y,m,from,to){
+  const months=[];for(let i=from;i<=to;i++){const d=new Date(y,m+i,1);months.push([d.getFullYear(),d.getMonth()])}
+  const first=gridDates(...months[0]),last=gridDates(...months[months.length-1]);
+  const stamp=++clock;
+  const r=await call('list',{start:iso(first[0]),end:iso(last[last.length-1])});
+  pending=pending.filter(op=>!(op.done&&op.done<stamp));
+  months.forEach(([yy,mm])=>{
+    const k=keyOf(yy,mm);if((fresh[k]||{}).stamp>stamp)return;
+    const ds=gridDates(yy,mm),holidays={};
+    r.holidays.forEach(h=>{if(within(h,ds))holidays[h.date]=h.name});
+    writeCache(k,{events:view(r.events).filter(e=>within(e,ds)),holidays});
+    fresh[k]={stamp,at:Date.now()};
+  });
+}
+function showCache(){const c=readCache(keyOf(Y,M));if(c){base=c.events;holidays=c.holidays}draw();return !!c}
 async function load(){
-  const my=++seq,ds=gridDates(),key=cacheKey();
-  try{const c=JSON.parse(localStorage.getItem(key));if(c){events=c.events;holidays=c.holidays}}catch(x){}
-  draw();status('불러오는 중…');
+  const my=++seq,y=Y,m=M;
+  status(showCache()?'':'불러오는 중…');
   try{
-    const r=await call('list',{start:iso(ds[0]),end:iso(ds[ds.length-1])});
+    await fetchMonths(y,m,0,0);
     if(my!==seq)return;
-    events=r.events;holidays={};r.holidays.forEach(h=>holidays[h.date]=h.name);
-    try{localStorage.setItem(key,JSON.stringify({events,holidays}))}catch(x){}
-    draw();status('');
+    showCache();status('');prefetch();
   }catch(e){if(my===seq){if(e.message==='auth'){setup('코드가 맞지 않아요.')}else status('불러오지 못했어요. ↻ 를 눌러 다시 시도해 주세요.')}}
 }
-function go(y,m){const d=new Date(y,m,1);Y=d.getFullYear();M=d.getMonth();events=[];holidays={};scrollTo(0,0);load()}
+// 앞뒤 두 달을 미리 받아 둔다
+async function prefetch(){
+  const old=[-2,-1,1,2].some(i=>Date.now()-((fresh[keyOf(Y,M+i)]||{}).at||0)>300000);
+  if(prefetching||!old)return;
+  prefetching=true;const y=Y,m=M;
+  try{await fetchMonths(y,m,-2,2)}catch(x){prefetching=false;return}
+  prefetching=false;
+  if(y!==Y||m!==M){showCache();prefetch()}
+}
+function go(y,m){const d=new Date(y,m,1);Y=d.getFullYear();M=d.getMonth();base=[];holidays={};scrollTo(0,0);load()}
 
 function show(){$('dim').style.display='block';$('sheet').style.display='block';$('sheet').scrollTop=0}
 function close(){document.activeElement&&document.activeElement.blur();$('dim').style.display='none';$('sheet').style.display='none'}
@@ -155,18 +190,35 @@ function editor(ev,day){
   show();
   if(isNew)inp.focus();
 }
-async function write(n,old){
-  const isNew=!old.id,payload={id:old.id,date:n.date,end:n.end,time:n.time||'',title:n.title,color:n.color,desc:n.desc,dur:n.dur||60,oldDate:old.date};
-  const temp=Object.assign({},n,{id:old.id||'L'+Date.now()});
-  close();events=events.filter(e=>e!==old).concat(temp);draw();status('저장 중…');
-  try{await call(isNew?'create':'update',payload);await load();status('저장됨')}
-  catch(e){events=events.filter(x=>x!==temp).concat(isNew?[]:[old]);draw();alert('저장하지 못했어요: "'+n.title+'"\n다시 시도해 주세요.');load()}
+// 화면을 먼저 바꾸고, 서버 저장은 뒤에서 순서대로 처리한다
+function patchCaches(op){
+  Object.keys(localStorage).filter(k=>k.startsWith('cal-')).forEach(k=>{
+    const c=readCache(k),p=k.split('-'),ds=gridDates(+p[1],+p[2]);if(!c)return;
+    c.events=apply(c.events,op).filter(e=>within(e,ds));writeCache(k,c)})}
+function commit(op,send,doing,done,fail){
+  pending.push(op);close();draw();status(doing);
+  chain=chain.then(async()=>{
+    try{
+      const r=await send();
+      if(op.ev&&r.id){const old=op.ev.id;if(old!==r.id&&String(old).startsWith('L'))idmap[old]=r.id;op.ev.id=r.id}
+      op.done=++clock;patchCaches(op);
+      if(pending.every(o=>o.done)){status(done);load().then(()=>{if(pending.every(o=>o.done))status(done)})}
+    }catch(e){
+      pending=pending.filter(o=>o!==op);draw();status('');alert(fail);load()
+    }
+  });
 }
-async function remove(ev){
+function write(n,old){
+  const isNew=!old.id;
+  const temp=Object.assign({},n,{id:old.id||'L'+Date.now()});
+  const op={oldId:isNew?null:old.id,oldDate:old.date,ev:temp};
+  commit(op,()=>call(isNew?'create':'update',{id:isNew?'':rid(old.id),date:n.date,end:n.end,time:n.time||'',title:n.title,color:n.color,desc:n.desc,dur:n.dur||60,oldDate:old.date}),
+    '저장 중…','저장됨','저장하지 못했어요: "'+n.title+'"\n다시 시도해 주세요.');
+}
+function remove(ev){
   if(!confirm('"'+ev.title+'" 일정을 삭제할까요?'))return;
-  close();events=events.filter(e=>e!==ev);draw();status('삭제 중…');
-  try{await call('delete',{id:ev.id,date:ev.date});await load();status('삭제됨')}
-  catch(e){alert('삭제하지 못했어요. 다시 시도해 주세요.');load()}
+  commit({oldId:ev.id,oldDate:ev.date,ev:null},()=>call('delete',{id:rid(ev.id),date:ev.date}),
+    '삭제 중…','삭제됨','삭제하지 못했어요. 다시 시도해 주세요.');
 }
 function openSearch(){
   const sh=$('sheet');sh.textContent='';sh.append(head('일정 검색'));
