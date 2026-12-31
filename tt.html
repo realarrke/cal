@@ -11,7 +11,7 @@
 *{box-sizing:border-box;margin:0;padding:0;-webkit-tap-highlight-color:transparent}
 body{background:#fff;color:#1c1c1e;font-family:-apple-system,"Apple SD Gothic Neo","Noto Sans CJK KR",sans-serif;-webkit-text-size-adjust:100%}
 button,input,select,textarea{font:inherit;color:inherit;border:0;background:none}
-#app{padding:env(safe-area-inset-top) 3px env(safe-area-inset-bottom)}
+#app{padding:calc(env(safe-area-inset-top) + 14px) 3px env(safe-area-inset-bottom)}
 #bar{display:flex;align-items:center;height:48px;padding:0 6px}
 #name{font-size:21px;font-weight:700;min-width:0;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
 #bar .sp{flex:1}
@@ -28,7 +28,6 @@ button,input,select,textarea{font:inherit;color:inherit;border:0;background:none
 .blk.car{background:#72243e;color:#fbeaf0}
 .blk b{font-size:13px;font-weight:700}
 .blk small{font-size:11px;opacity:.85}
-#now{position:absolute;left:0;right:0;border-top:2px solid #e0383e;pointer-events:none}
 #dim{position:fixed;inset:0;background:#0006;display:none;z-index:5}
 #sheet{position:fixed;left:0;right:0;top:0;max-height:88vh;overflow:auto;background:#fff;border-radius:0 0 18px 18px;padding:calc(env(safe-area-inset-top) + 14px) 16px 16px;display:none;z-index:6}
 #sheet h2{font-size:18px;display:flex;justify-content:space-between;align-items:center;margin-bottom:12px}
@@ -93,8 +92,6 @@ function draw(){
       it.names.forEach(x=>b.append(el('b','',x)));
       b.onclick=e=>{e.stopPropagation();editor(it)};
       col.append(b)});
-    const m=now.getHours()*60+now.getMinutes();
-    if(day===today&&m>=from*60){const l=el('div');l.id='now';l.style.top=(m/60-from)*H+'px';col.append(l)}
     col.onclick=e=>{const y=e.clientY-col.getBoundingClientRect().top;
       const s=Math.min(1380,Math.max(from*60,Math.floor((from*60+y/H*60)/30)*30));
       editor({d:day,s,e:Math.min(1440,s+90),names:[],car:false},true)};
@@ -135,21 +132,24 @@ function askName(title,value,done){
   form.onsubmit=ev=>{ev.preventDefault();const v=inp.value.trim();if(!v){inp.focus();return}close();done(v)};
   sh.append(form);inp.focus();
 }
+function newTable(){askName('새 시간표 이름','',v=>{const t={id:uid(),name:v,items:[]};data.tables.push(t);data.cur=t.id;save()})}
 function tableList(){
   if(!cur()){welcome();return}
   const sh=open_('시간표 선택');
   data.tables.forEach(t=>sh.append(btn('item'+(t===cur()?' on':''),(t===cur()?'✓ ':'')+t.name,()=>{data.cur=t.id;close();save()})));
+  sh.append(btn('item','＋ 새 시간표',newTable));
 }
 function menu(){
   const t=cur();if(!t){welcome();return}
   const sh=open_(t.name);
   sh.append(
+    btn('item','새 시간표',newTable),
     btn('item','시간표 복사',()=>askName('복사본 이름',t.name+' 복사',v=>{const c={id:uid(),name:v,items:JSON.parse(JSON.stringify(t.items))};data.tables.push(c);data.cur=c.id;save()})),
     btn('item','이름 수정',()=>askName('이름 수정',t.name,v=>{t.name=v;save()})),
     btn('item','시간표 삭제',()=>{if(!confirm('"'+t.name+'" 시간표를 삭제할까요? 되돌릴 수 없어요.'))return;data.tables=data.tables.filter(x=>x!==t);data.cur=(data.tables[0]||{}).id||'';close();save();if(!data.tables.length)welcome()}),
     btn('item','백업 코드 복사',backup),
     btn('item','코드 불러오기',welcome));
-  sh.querySelector('.item:nth-of-type(3)').style.color='#c62828';
+  [...sh.querySelectorAll('.item')].find(b=>b.textContent==='시간표 삭제').style.color='#c62828';
 }
 // 코드 형식: TT1:{"t":[{"id","n":이름,"i":[[요일,시작분,끝분,차량0/1,"이름,이름"]]}]}
 const encode=()=>'TT1:'+JSON.stringify({t:data.tables.map(t=>({id:t.id,n:t.name,i:t.items.map(x=>[x.d,x.s,x.e,x.car?1:0,x.names.join(',')])}))});
