@@ -18,6 +18,9 @@ button,input,textarea{font:inherit;color:inherit;border:0;background:none}
 #status{font-size:11px;height:14px;padding:0 10px;color:#cfd8e8}
 .week{display:grid;grid-template-columns:repeat(7,minmax(0,1fr))}
 #head div{text-align:center;font-size:12px;padding:4px 0;color:#000}
+#grid{position:relative;overflow:hidden;touch-action:pan-y}
+#track{position:relative;will-change:transform}
+.side{position:absolute;top:0;width:100%}
 .day{background:#1e5752;border:solid #050f13;border-width:1px 1px 0 0;min-width:0;padding-bottom:5px;cursor:pointer}
 .day:nth-child(7){border-right:0}
 .day.other{background:#143a3e}
@@ -80,31 +83,52 @@ function lunar(s){let lo=0,hi=LUNAR.length-1;if(s<LUNAR[0][0]||s>'2044-12-31')re
   return LUNAR[lo][1]+'.'+(Math.round((parse(s)-parse(LUNAR[lo][0]))/864e5)+1)}
 function gridDates(y=Y,m=M){const first=new Date(y,m,1),off=first.getDay(),weeks=Math.ceil((off+new Date(y,m+1,0).getDate())/7);
   return Array.from({length:weeks*7},(_,i)=>new Date(y,m,1-off+i))}
-function on(s){return events.filter(e=>e.date<=s&&s<=(e.end||e.date)).sort((a,b)=>(a.time?0:1)-(b.time?0:1)||(a.time||'').localeCompare(b.time||'')||a.title.localeCompare(b.title))}
+function on(s,list=events){return list.filter(e=>e.date<=s&&s<=(e.end||e.date)).sort((a,b)=>(a.time?0:1)-(b.time?0:1)||(a.time||'').localeCompare(b.time||'')||a.title.localeCompare(b.title))}
 function label(e){if(!e.time)return e.title;const h=+e.time.slice(0,2);return (h%12||12)+':'+e.time.slice(3)+' '+e.title}
 function color(e){return GID[e.color]||'#ffffff'}
 
-function draw(){
-  events=view(base);
-  $('title').textContent=Y+'년 '+(M+1)+'월';
-  const g=$('grid');g.textContent='';
-  const dates=gridDates(),weeks=dates.length/7,minH=Math.max(80,Math.floor((innerHeight-$('top').offsetHeight)/weeks));
-  const todayS=iso(new Date());
+let sliding=false,redraw=false,finishNow=null; // 넘기는 중에 또 누르면 앞의 넘김을 바로 끝낸다
+function monthView(y,m,evs,hols){
+  const box=el('div'),dates=gridDates(y,m),weeks=dates.length/7,minH=Math.max(80,Math.floor((innerHeight-$('top').offsetHeight)/weeks));
+  const todayS=iso(new Date()),mm=new Date(y,m,1).getMonth();
   let row;
   dates.forEach((d,i)=>{
-    if(i%7===0){row=el('div','week');row.style.minHeight=minH+'px';g.append(row)}
-    const s=iso(d),other=d.getMonth()!==M,col=i%7,hol=holidays[s],term=TERMS[s];
+    if(i%7===0){row=el('div','week');row.style.minHeight=minH+'px';box.append(row)}
+    const s=iso(d),other=d.getMonth()!==mm,col=i%7,hol=hols[s],term=TERMS[s];
     const c=el('div','day'+(other?' other':'')+(s===todayS?' today':''));c.dataset.d=s;
     const dl=el('div','dl'),num=el('div','num',d.getDate()===1?(d.getMonth()+1)+'월 1':String(d.getDate()));
     if(!other)num.style.color=(col===0||hol)?'#ff5c5c':col===6?'#9cc4ff':'#fff';
     dl.append(num,el('div','lun','(음)'+lunar(s)));
     if(hol||term){const n=el('div','nm',hol||term);n.style.color=hol?'#ff5c5c':'#5fd36b';dl.append(n)}
     c.append(dl);
-    on(s).forEach(e=>{const v=el('div','ev',label(e));let col_=color(e);if(other&&col_==='#ffffff')col_='#666';v.style.color=col_;c.append(v)});
+    on(s,evs).forEach(e=>{const v=el('div','ev',label(e));let col_=color(e);if(other&&col_==='#ffffff')col_='#666';v.style.color=col_;c.append(v)});
     c.onclick=()=>openDay(s);
-    row.append(c);
+    box.append(row);row.append(c);
   });
+  return box;
 }
+function draw(){
+  events=view(base);
+  $('title').textContent=Y+'년 '+(M+1)+'월';
+  if(sliding){redraw=true;return}
+  const t=el('div');t.id='track';t.append(monthView(Y,M,events,holidays));
+  $('grid').textContent='';$('grid').append(t);
+}
+// 손가락을 따라 움직이는 넘기기: 양옆에 이전·다음 달을 붙여 놓고 함께 민다
+function slideStart(){
+  sliding=true;
+  const t=$('track');t.style.transition='none';
+  [-1,1].forEach(k=>{const c=readCache(keyOf(Y,M+k)),v=monthView(Y,M+k,view(c?c.events:[]),c?c.holidays:{});
+    v.className='side';v.style.left=k*100+'%';t.append(v)});
+}
+function slideEnd(k){ // k: -1 이전 달, 0 제자리, 1 다음 달
+  const t=$('track');let done=false;
+  const finish=()=>{if(done)return;done=true;sliding=false;
+    finishNow=null;if(k){redraw=false;go(Y,M+k)}else{t.querySelectorAll('.side').forEach(e=>e.remove());t.style.transform='';if(redraw){redraw=false;draw()}}};
+  finishNow=finish;t.addEventListener('transitionend',finish,{once:true});setTimeout(finish,350);
+  t.offsetWidth;t.style.transition='transform .25s ease-out';t.style.transform='translateX('+(-k*100)+'%)';
+}
+function step(k){if(finishNow)finishNow();if(sliding)return;slideStart();slideEnd(k)}
 
 // base: 서버(또는 저장해 둔 사본)의 일정, pending: 아직 서버 사본에 안 담겼을 수 있는 내 변경
 let base=[],pending=[],clock=0,chain=Promise.resolve(),prefetching=false;
@@ -233,15 +257,23 @@ function openSearch(){
 }
 
 WD.forEach((w,i)=>{const d=el('div','',w+'요일');if(i===0)d.style.color='#ff5c5c';if(i===6)d.style.color='#7fb2ff';$('head').append(d)});
-$('prev').onclick=()=>go(Y,M-1);$('next').onclick=()=>go(Y,M+1);
+$('prev').onclick=()=>step(-1);$('next').onclick=()=>step(1);
 $('today').onclick=()=>{const d=new Date();go(d.getFullYear(),d.getMonth())};
 $('sync').onclick=load;$('find').onclick=openSearch;$('dim').onclick=close;
 $('title').onclick=()=>{const p=$('pick');p.value=Y+'-'+pad(M+1);p.showPicker?p.showPicker():p.click()};
 $('pick').onchange=e=>{if(e.target.value){const a=e.target.value.split('-');go(+a[0],a[1]-1)}};
-let tx=0,ty=0;
-$('grid').addEventListener('touchstart',e=>{tx=e.touches[0].clientX;ty=e.touches[0].clientY},{passive:true});
-$('grid').addEventListener('touchend',e=>{const dx=e.changedTouches[0].clientX-tx,dy=e.changedTouches[0].clientY-ty;
-  if(Math.abs(dx)>70&&Math.abs(dx)>Math.abs(dy)*2)go(Y,M+(dx<0?1:-1))},{passive:true});
+let drag=null;
+const grid=$('grid');
+grid.addEventListener('touchstart',e=>{if(finishNow)finishNow();if(sliding||e.touches.length>1)return;const p=e.touches[0];drag={x:p.clientX,y:p.clientY,at:Date.now(),on:false,dx:0}},{passive:true});
+grid.addEventListener('touchmove',e=>{if(!drag)return;const p=e.touches[0],dx=p.clientX-drag.x,dy=p.clientY-drag.y;
+  if(!drag.on){if(Math.abs(dy)>10&&Math.abs(dy)>=Math.abs(dx)){drag=null;return}
+    if(Math.abs(dx)<10||Math.abs(dx)<Math.abs(dy))return;drag.on=true;slideStart()}
+  e.preventDefault();drag.dx=dx;$('track').style.transform='translateX('+dx+'px)'},{passive:false});
+function release(cancel){if(!drag)return;const d=drag;drag=null;if(!d.on)return;
+  const far=Math.abs(d.dx)>grid.offsetWidth*0.25,flick=Math.abs(d.dx)>30&&Math.abs(d.dx)/(Date.now()-d.at)>0.4;
+  slideEnd(!cancel&&(far||flick)?(d.dx<0?1:-1):0)}
+grid.addEventListener('touchend',()=>release(false),{passive:true});
+grid.addEventListener('touchcancel',()=>release(true),{passive:true});
 document.addEventListener('visibilitychange',()=>{if(!document.hidden&&$('sheet').style.display!=='block')load()});
 if(cfg)load();else{draw();setup()}
 </script></body></html>
